@@ -21,3 +21,13 @@ MATRIX = [("View cases", "cases.read"), ("Add / edit cases", "cases.write"), ("D
 
 def has_perm(role: str, perm: str) -> bool:
     return perm in ROLE_PERMS.get(role, set())
+
+
+def apply_role_perms(overrides: dict[str, list[str]]) -> None:
+    for role, perms in overrides.items():
+        if role in ROLE_PERMS and role != "Admin":
+            ROLE_PERMS[role] = {p for p in perms if p in ALL_PERMS}
+
+
+def export_role_perms() -> dict[str, list[str]]:
+    return {r: sorted(p) for r, p in ROLE_PERMS.items() if r != "Admin"}

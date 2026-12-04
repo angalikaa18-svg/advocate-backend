@@ -1,12 +1,14 @@
+import json
+
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, require, require_staff
-from app.core.permissions import MATRIX, ROLES, has_perm
+from app.core.permissions import ALL_PERMS, MATRIX, ROLE_PERMS, ROLES, apply_role_perms, export_role_perms, has_perm
 from app.core.security import hash_password
 from app.db.session import get_db
-from app.models import Client, User
+from app.models import AppSetting, Client, User
 from app.schemas.auth import UserApproveIn, UserCreate, UserOut, UserUpdate
 from app.schemas.common import CamelModel
 
@@ -99,6 +101,43 @@ def delete_user(user_id: int, db: Session = Depends(get_db), me: User = Depends(
     db.delete(user); db.commit()
 
 
+class RolePermIn(CamelModel):
+    role: str
+    perm: str
+    enabled: bool
+
+
+def _sync_perms(db: Session) -> None:
+    row = db.get(AppSetting, "role_permissions")
+    if row and row.value:
+        try:
+            apply_role_perms(json.loads(row.value))
+        except json.JSONDecodeError:
+            pass
+
+
 @router.get("/roles/permissions")
-def permission_matrix(_: User = Depends(require_staff)):
-    return {"roles": ROLES, "rows": [{"name": name, "roles": {r: has_perm(r, perm) for r in ROLES}} for name, perm in MATRIX]}
+def permission_matrix(db: Session = Depends(get_db), _: User = Depends(require_staff)):
+    _sync_perms(db)
+    return {"roles": ROLES, "rows": [{"name": name, "perm": perm, "roles": {r: has_perm(r, perm) for r in ROLES}} for name, perm in MATRIX]}
+
+
+@router.put("/roles/permissions")
+def update_permission(data: RolePermIn, db: Session = Depends(get_db), _: User = Depends(require("users.write"))):
+    _sync_perms(db)
+    if data.role not in ROLE_PERMS or data.role == "Admin":
+        raise HTTPException(400, "Cannot modify permissions for this role")
+    if data.perm not in ALL_PERMS:
+        raise HTTPException(422, "Unknown permission")
+    if data.enabled:
+        ROLE_PERMS[data.role].add(data.perm)
+    else:
+        ROLE_PERMS[data.role].discard(data.perm)
+    setting = db.get(AppSetting, "role_permissions")
+    payload = json.dumps(export_role_perms())
+    if setting:
+        setting.value = payload
+    else:
+        db.add(AppSetting(key="role_permissions", value=payload))
+    db.commit()
+    return {"roles": ROLES, "rows": [{"name": name, "perm": perm, "roles": {r: has_perm(r, perm) for r in ROLES}} for name, perm in MATRIX]}
