@@ -9,7 +9,8 @@ def _login(client, email, password):
     return {"Authorization": f"Bearer {r.json()['accessToken']}"}
 
 
-def test_client_invite_flow(client, admin):
+def test_client_invite_flow(client, admin, monkeypatch):
+    monkeypatch.setattr("app.api.routes.clients.secrets.token_urlsafe", lambda _=32: "fixed-invite-token-1")
     # Staff creates a client and invites them to the portal
     c = client.post("/api/clients", headers=admin, json={"name": "Invite Demo Client", "email": "invite.demo@example.com"}).json()
     case = client.post(
@@ -20,8 +21,8 @@ def test_client_invite_flow(client, admin):
 
     inv = client.post(f"/api/clients/{c['id']}/invite", headers=admin, json={})
     assert inv.status_code == 201, inv.text
-    token = inv.json()["token"]
-    assert f"/portal/invite/{token}" in inv.json()["inviteUrl"]
+    assert "token" not in inv.json() and "inviteUrl" not in inv.json()
+    token = "fixed-invite-token-1"
 
     # Public invite info endpoint
     info = client.get(f"/api/auth/invite/{token}")
@@ -108,9 +109,11 @@ def test_staff_updates_case_client_sees_change(client, admin):
     assert updated["nextHearing"] == new_date
 
 
-def test_password_change_and_login_rate_limiting(client, admin):
+def test_password_change_and_login_rate_limiting(client, admin, monkeypatch):
+    monkeypatch.setattr("app.api.routes.clients.secrets.token_urlsafe", lambda _=32: "fixed-invite-token-2")
     c = client.post("/api/clients", headers=admin, json={"name": "Pwd Rate Client", "email": "pwdrate@example.com"}).json()
-    token = client.post(f"/api/clients/{c['id']}/invite", headers=admin, json={}).json()["token"]
+    assert client.post(f"/api/clients/{c['id']}/invite", headers=admin, json={}).status_code == 201
+    token = "fixed-invite-token-2"
     session = client.post("/api/auth/accept-invite", json={"token": token, "password": "InitialPass@1"}).json()
     headers = {"Authorization": f"Bearer {session['accessToken']}"}
 

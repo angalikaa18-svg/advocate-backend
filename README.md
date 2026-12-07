@@ -13,18 +13,19 @@ psql -U postgres -c "CREATE DATABASE lexmarx_case_desk OWNER lexmarx;"
 
 # 2. Python environment
 python -m venv .venv && source .venv/bin/activate      # Windows: .venv\Scripts\activate
-pip install -r requirements.txt
+pip install -r requirements.lock
 
 # 3. Configuration
-cp .env.example .env            # edit DATABASE_URL and set a long random SECRET_KEY
+cp .env.example .env            # edit DATABASE_URL and set SECRET_KEY + ENCRYPTION_KEY
 python -c "import secrets; print(secrets.token_urlsafe(48))"
+python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
 
 # 4. Tables (migrations) and sample data
 alembic upgrade head
 python -m app.seed              # use --reset to wipe and re-seed
 
-# 5. Run
-uvicorn app.main:app --reload --port 8000
+# 5. Run (behind a trusted proxy, set FORWARDED_ALLOW_IPS in .env)
+uvicorn app.main:app --reload --port 8000 --proxy-headers --forwarded-allow-ips 127.0.0.1
 ```
 Interactive API docs: http://localhost:8000/docs
 
@@ -72,6 +73,15 @@ Admin: everything. Advocate: manage cases, clients, tasks, hearings, notices, do
 createdb -U postgres lexmarx_test   # owner lexmarx
 pytest -q
 ```
+
+## Connector credentials
+Configure in **Connections → Settings** (secrets are encrypted with `ENCRYPTION_KEY`):
+- **eCourts services / Madras High Court website**: `apiUrl` (`https://webapi.ecourtsindia.com`), `apiKey` (`eci_live_...`).
+- **Email notifications (SMTP)**: `host`, `port`, `username`, `password`, `fromEmail`, `useTls`.
+- **WhatsApp reminders**: `phoneNumberId`, `businessAccountId`, `accessToken` (Meta Cloud API).
+- **SMS alerts**: `provider` (`twilio` or `msg91`), `accountSid`, `authToken`, `fromNumber`.
+- **Google Calendar**: `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI` in `.env`, then **Connect with Google** OAuth2.
+- **Cloud storage**: `provider` (`S3` / `GCS`), `bucket`, `accessKeyId`, `secretAccessKey`. Migrate local uploads with `python -m scripts.migrate_uploads`.
 
 ## Not included yet
 - Court monitoring and connections store statuses and history only. They do not scrape eCourts or High Court sites, send WhatsApp/SMS/email, or sync calendars. "Run checks" records a manual check cycle.

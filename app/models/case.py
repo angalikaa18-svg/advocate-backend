@@ -1,6 +1,6 @@
 from datetime import date, datetime
 
-from sqlalchemy import Date, DateTime, ForeignKey, String, Text, func
+from sqlalchemy import Date, DateTime, ForeignKey, String, Text, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base_class import Base, TimestampMixin
@@ -8,6 +8,7 @@ from app.db.base_class import Base, TimestampMixin
 
 class Case(Base, TimestampMixin):
     __tablename__ = "cases"
+    __table_args__ = (UniqueConstraint("court", "case_no", name="uq_cases_court_case_no"),)
     id: Mapped[int] = mapped_column(primary_key=True)
     case_no: Mapped[str] = mapped_column(String(80), index=True)
     case_type: Mapped[str] = mapped_column(String(30), default="")

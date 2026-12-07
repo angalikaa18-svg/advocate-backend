@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session, joinedload
 
 from app.api.deps import require
 from app.api.pagination import PageParams, paginate
+from app.core.time import today_ist
 from app.db.session import get_db
 from app.models import Case, Hearing, User
 from app.schemas.common import Page
@@ -43,7 +44,7 @@ def list_hearings(case_id: int | None = None, date_from: date | None = None, dat
         stmt = stmt.where(Hearing.hearing_date <= date_to)
     if status != "all":
         stmt = stmt.where(Hearing.status == status)
-    today = date.today()
+    today = today_ist()
     if period == "upcoming":
         stmt = stmt.where(Hearing.hearing_date >= today).order_by(Hearing.hearing_date, Hearing.id)
     elif period == "previous":
@@ -56,13 +57,7 @@ def list_hearings(case_id: int | None = None, date_from: date | None = None, dat
 @router.get("/reminders", response_model=list[HearingOut])
 def reminders(db: Session = Depends(get_db), user: User = Depends(require("hearings.read"))):
     """Scheduled hearings whose reminder window (hearing date minus reminder_days) has started."""
-    today = date.today()
-    stmt = select(Hearing).options(joinedload(Hearing.case)).where(
-        Hearing.status == "Scheduled", Hearing.hearing_date >= today, Hearing.hearing_date <= today + timedelta(days=30)).order_by(Hearing.hearing_date)
-    if user.role == "Client":
-        stmt = stmt.where(Hearing.case.has(Case.client_id == user.client_id)) if user.client_id else stmt.where(false())
-    rows = db.scalars(stmt).all()
-    return [h for h in rows if h.hearing_date - timedelta(days=h.reminder_days) <= today]
+    return svc.due_reminders(db, user)
 
 
 @router.post("", response_model=HearingOut, status_code=201)

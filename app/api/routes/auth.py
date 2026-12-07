@@ -14,6 +14,7 @@ from app.core.security import create_access_token, hash_password, verify_passwor
 from app.db.session import get_db
 from app.models import Client, ClientInvite, PasswordResetToken, RevokedToken, User
 from app.schemas.auth import AcceptInviteIn, ChangePasswordIn, ForgotPasswordIn, InviteInfoOut, LoginIn, MeOut, RegisterIn, ResetPasswordIn, SessionOut, UserOut
+from app.services.notify import send_email
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 
@@ -113,7 +114,6 @@ def change_password(data: ChangePasswordIn, user: User = Depends(get_current_use
 @router.post("/forgot-password")
 def forgot_password(data: ForgotPasswordIn, db: Session = Depends(get_db)):
     user = db.scalar(select(User).where(User.email == data.email.lower()))
-    reset_token = None
     if user and user.is_active and user.status == "active":
         raw = secrets.token_urlsafe(32)
         db.add(PasswordResetToken(
@@ -122,8 +122,9 @@ def forgot_password(data: ForgotPasswordIn, db: Session = Depends(get_db)):
             expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
         ))
         db.commit()
-        reset_token = raw
-    return {"message": "If an active account exists for that email, a password reset link has been generated.", "resetToken": reset_token}
+        reset_url = f"{settings.FRONTEND_URL.rstrip('/')}/reset-password?token={raw}"
+        send_email(db, user.email, "Reset your Lex & Marx password", f"Open this link to reset your password:\n{reset_url}")
+    return {"message": "If an active account exists for that email, a password reset link has been sent."}
 
 
 @router.post("/reset-password", status_code=204)

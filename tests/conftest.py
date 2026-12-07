@@ -2,8 +2,16 @@ import os
 import tempfile
 
 os.environ["DATABASE_URL"] = os.environ.get("TEST_DATABASE_URL", "postgresql+psycopg2://lexmarx:lexmarx_dev@localhost:5432/lexmarx_test")
+os.environ["ENVIRONMENT"] = "development"
 os.environ["SECRET_KEY"] = "test-secret-key-0123456789abcdef0123456789"
+os.environ["ENCRYPTION_KEY"] = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
 os.environ["UPLOAD_DIR"] = tempfile.mkdtemp()
+
+from sqlalchemy.engine import make_url
+
+_test_db_name = make_url(os.environ["DATABASE_URL"]).database or ""
+if not _test_db_name.endswith("_test"):
+    raise RuntimeError(f"Refusing to run tests against non-test database: {_test_db_name!r} (must end with '_test').")
 
 import pytest
 from alembic import command

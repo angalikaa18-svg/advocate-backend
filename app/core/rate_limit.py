@@ -4,6 +4,9 @@ import time
 from collections import defaultdict, deque
 
 
+from app.core.config import settings
+
+
 class LoginRateLimiter:
     def __init__(self) -> None:
         self._lock = threading.Lock()
@@ -38,6 +41,18 @@ class LoginRateLimiter:
                 self._attempts.clear()
             else:
                 self._attempts.pop(key, None)
+
+
+def get_rate_limiter():
+    if settings.RATE_LIMIT_BACKEND.lower() == "redis":
+        try:
+            import redis
+            client = redis.Redis.from_url(settings.REDIS_URL, decode_responses=True)
+            client.ping()
+            return client
+        except Exception:
+            pass
+    return LoginRateLimiter()
 
 
 login_limiter = LoginRateLimiter()

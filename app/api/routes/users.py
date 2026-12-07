@@ -5,7 +5,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, require, require_staff
-from app.core.permissions import ALL_PERMS, MATRIX, ROLE_PERMS, ROLES, apply_role_perms, export_role_perms, has_perm
+from app.core.permissions import ALL_PERMS, MATRIX, ROLE_PERMS, ROLES, export_role_perms, has_perm, invalidate_perms_cache, refresh_role_perms
 from app.core.security import hash_password
 from app.db.session import get_db
 from app.models import AppSetting, Client, User
@@ -107,24 +107,15 @@ class RolePermIn(CamelModel):
     enabled: bool
 
 
-def _sync_perms(db: Session) -> None:
-    row = db.get(AppSetting, "role_permissions")
-    if row and row.value:
-        try:
-            apply_role_perms(json.loads(row.value))
-        except json.JSONDecodeError:
-            pass
-
-
 @router.get("/roles/permissions")
 def permission_matrix(db: Session = Depends(get_db), _: User = Depends(require_staff)):
-    _sync_perms(db)
+    refresh_role_perms(db)
     return {"roles": ROLES, "rows": [{"name": name, "perm": perm, "roles": {r: has_perm(r, perm) for r in ROLES}} for name, perm in MATRIX]}
 
 
 @router.put("/roles/permissions")
 def update_permission(data: RolePermIn, db: Session = Depends(get_db), _: User = Depends(require("users.write"))):
-    _sync_perms(db)
+    refresh_role_perms(db, force=True)
     if data.role not in ROLE_PERMS or data.role == "Admin":
         raise HTTPException(400, "Cannot modify permissions for this role")
     if data.perm not in ALL_PERMS:
@@ -140,4 +131,6 @@ def update_permission(data: RolePermIn, db: Session = Depends(get_db), _: User =
     else:
         db.add(AppSetting(key="role_permissions", value=payload))
     db.commit()
+    invalidate_perms_cache()
+    refresh_role_perms(db, force=True)
     return {"roles": ROLES, "rows": [{"name": name, "perm": perm, "roles": {r: has_perm(r, perm) for r in ROLES}} for name, perm in MATRIX]}

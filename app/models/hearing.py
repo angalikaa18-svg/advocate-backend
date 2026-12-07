@@ -18,6 +18,7 @@ class Hearing(Base):
     outcome: Mapped[str] = mapped_column(Text, default="")
     status: Mapped[str] = mapped_column(String(20), default="Scheduled", index=True)
     reminder_days: Mapped[int] = mapped_column(Integer, default=1)
+    event_id: Mapped[str] = mapped_column(String(200), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     case = relationship("Case", back_populates="hearings")
 

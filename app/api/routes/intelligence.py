@@ -106,3 +106,47 @@ def create_cause(data: CauseListIn, db: Session = Depends(get_db), _=Depends(req
 @router.delete("/cause-list/{entry_id}", status_code=204)
 def delete_cause(entry_id: int, db: Session = Depends(get_db), _=Depends(require("intelligence.delete"))):
     db.delete(one(db, CauseListEntry, entry_id, "Entry")); db.commit()
+
+
+@router.post("/cause-list/check")
+def check_high_court_cause_list(db: Session = Depends(get_db), _=Depends(require("intelligence.write"))):
+    from app.connectors.base import ConnectorError
+    from app.core.time import today_ist
+    from app.models import Case
+    from app.worker import get_ecourts_connector
+
+    cases = db.scalars(
+        select(Case).where(Case.court.ilike("%Madras High Court%"), Case.cnr != "", Case.status != "Disposed").limit(100)
+    ).all()
+    if not cases:
+        return {"checked": 0, "listed": 0, "status": "No cause-list data", "message": "No Madras High Court cases with CNR."}
+    cnr_map = {c.cnr.strip(): c for c in cases}
+    try:
+        res = get_ecourts_connector(db).check_cause_list(list(cnr_map.keys()))
+    except ConnectorError as exc:
+        return {"checked": 0, "listed": 0, "status": "Error", "message": str(exc)}
+
+    items = (res.get("data") or {}).get("results") or (res.get("data") if isinstance(res.get("data"), list) else [])
+    if not items:
+        return {"checked": len(cnr_map), "listed": 0, "status": "No cause-list data", "message": "No cause-list data returned."}
+
+    today = today_ist()
+    listed = 0
+    for row in items:
+        if not row.get("listed", True):
+            continue
+        cnr = row.get("cnr", "")
+        case = cnr_map.get(cnr)
+        if not case:
+            continue
+        listed += 1
+        db.add(CauseListEntry(
+            list_date=today,
+            item=int(row.get("item") or 0),
+            case_no=case.case_no,
+            parties=case.parties,
+            bench=row.get("bench", "High Court"),
+            purpose=row.get("purpose", "Listed"),
+        ))
+    db.commit()
+    return {"checked": len(cnr_map), "listed": listed, "status": "Listed" if listed else "Not listed", "message": f"Checked {len(cnr_map)} cases; {listed} listed."}

@@ -164,7 +164,7 @@ class MonitoringUpdate(CamelModel):
     source: str | None = Field(default=None, min_length=1, max_length=200)
     scope: str | None = None
     notes: str | None = None
-    status: Literal["ok", "captcha", "failed"] | None = None
+    status: Literal["ok", "captcha", "failed", "not_started"] | None = None
 
 
 class MonitoringOut(MonitoringIn):
@@ -230,12 +230,14 @@ class ConnectionOut(CamelModel):
     description: str
     status: str
     last_sync: datetime | None = None
+    last_success_at: datetime | None = None
+    last_error: str = ""
 
 
 class ConnectionIn(CamelModel):
     name: str = Field(min_length=1, max_length=120)
     description: str = ""
-    status: Literal["Connected", "Not connected", "Setup required"] = "Not connected"
+    status: Literal["Not connected", "Saved (not verified)", "Connected", "Error"] = "Not connected"
 
 
 # ---- documents

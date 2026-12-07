@@ -5,7 +5,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.core.permissions import has_perm
+from app.core.permissions import has_perm, refresh_role_perms
 from app.core.security import decode_token
 from app.db.session import get_db
 from app.models import RevokedToken, User
@@ -36,7 +36,8 @@ def get_current_user(payload: dict = Depends(get_token_payload), db: Session = D
 
 
 def require(perm: str):
-    def checker(user: User = Depends(get_current_user)) -> User:
+    def checker(user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> User:
+        refresh_role_perms(db)
         if not has_perm(user.role, perm):
             raise HTTPException(status.HTTP_403_FORBIDDEN, "You do not have permission to do this")
         return user

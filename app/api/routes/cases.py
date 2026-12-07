@@ -78,9 +78,16 @@ def case_options(db: Session = Depends(get_db), user: User = Depends(require("ca
     return db.scalars(stmt).all()
 
 
+@router.get("/courts", response_model=list[str])
+def list_courts(db: Session = Depends(get_db), _=Depends(require("cases.read"))):
+    return sorted({c for c in db.scalars(select(Case.court).distinct()).all() if c})
+
+
 @router.post("", response_model=CaseOut, status_code=201)
 def create_case(data: CaseCreate, db: Session = Depends(get_db), user=Depends(require("cases.write"))):
     check_links(db, data.client_id, data.advocate_id)
+    if db.scalar(select(Case.id).where(Case.court == data.court, Case.case_no == data.case_no)):
+        raise HTTPException(409, "A case with this court and case number already exists")
     values = data.model_dump()
     values["advocate_id"] = values["advocate_id"] or user.id
     case = Case(**values, office_list="Manual entry")
@@ -93,6 +100,20 @@ def create_case(data: CaseCreate, db: Session = Depends(get_db), user=Depends(re
 
 @router.post("/import")
 def import_cases(data: CaseImportIn, db: Session = Depends(get_db), user=Depends(require("cases.write"))):
+    if len(data.rows) > 500:
+        raise HTTPException(422, "CSV import is limited to 500 rows per upload")
+    seen: set[tuple[str, str]] = set()
+    errors: list[str] = []
+    for idx, row in enumerate(data.rows, start=1):
+        key = (row.court, row.case_no)
+        if key in seen:
+            errors.append(f"Row {idx}: duplicate ({row.court}, {row.case_no}) in file")
+        elif db.scalar(select(Case.id).where(Case.court == row.court, Case.case_no == row.case_no)):
+            errors.append(f"Row {idx}: ({row.court}, {row.case_no}) already exists")
+        seen.add(key)
+    if errors:
+        raise HTTPException(409, "; ".join(errors[:10]))
+
     created = []
     for row in data.rows:
         case = Case(**row.model_dump(), office_list="CSV import", advocate_id=user.id)
@@ -125,6 +146,76 @@ def update_case(case_id: int, data: CaseUpdate, db: Session = Depends(get_db), u
 @router.delete("/{case_id}", status_code=204)
 def delete_case(case_id: int, db: Session = Depends(get_db), _=Depends(require("cases.delete"))):
     db.delete(get_case_or_404(db, case_id)); db.commit()
+
+
+@router.post("/{case_id}/refresh")
+def refresh_case(case_id: int, db: Session = Depends(get_db), user=Depends(require("cases.write"))):
+    from app.connectors.base import ConnectorError
+    from app.core.config import settings
+    from app.worker import _daily_key, _get_int_setting, _inc_int_setting, _mark_case_checked, _recently_checked, get_ecourts_connector
+
+    case = get_case_or_404(db, case_id)
+    if case.status == "Disposed":
+        return {"ok": False, "status": "SKIPPED", "message": "Disposed cases are skipped."}
+    if not case.cnr.strip():
+        return {"ok": False, "status": "ERROR", "message": "Case has no CNR."}
+    if _recently_checked(db, case.id):
+        return {"ok": False, "status": "SKIPPED", "message": "Checked recently; please wait before refreshing again."}
+    if _get_int_setting(db, _daily_key()) >= settings.ECOURTS_MAX_CALLS_PER_DAY:
+        return {"ok": False, "status": "ERROR", "message": "Daily eCourts call budget reached."}
+
+    try:
+        conn_impl = get_ecourts_connector(db)
+        _inc_int_setting(db, _daily_key())
+        _mark_case_checked(db, case.id)
+        conn_impl.queue_refresh(case.cnr.strip())
+        db.commit()
+        return {"ok": True, "status": "PENDING", "message": "Refresh queued"}
+    except ConnectorError as exc:
+        db.commit()
+        return {"ok": False, "status": "ERROR", "message": str(exc)}
+
+
+@router.get("/{case_id}/refresh-status")
+def refresh_case_status(case_id: int, db: Session = Depends(get_db), user=Depends(require("cases.write"))):
+    from app.connectors.base import ConnectorError
+    from app.worker import get_ecourts_connector, refresh_case_from_court
+
+    case = get_case_or_404(db, case_id)
+    if not case.cnr.strip():
+        return {"ok": False, "status": "ERROR", "message": "Case has no CNR."}
+    try:
+        conn_impl = get_ecourts_connector(db)
+        res = conn_impl.bulk_refresh_status([case.cnr.strip()])
+        raw_status = str((res.get("data") or res).get("status") or "PENDING").upper()
+        if raw_status == "COMPLETED":
+            ok, msg = refresh_case_from_court(db, case, connector=conn_impl, user=user, enforce_interval=False)
+            return {"ok": ok, "status": "COMPLETED" if ok else "ERROR", "message": "Completed" if ok else msg}
+        if raw_status == "FAILED":
+            return {"ok": False, "status": "FAILED", "message": "eCourts refresh failed."}
+        return {"ok": True, "status": "PENDING", "message": "Refresh queued"}
+    except ConnectorError as exc:
+        return {"ok": False, "status": "ERROR", "message": str(exc)}
+
+
+@router.get("/{case_id}/inspect-ecourts")
+def inspect_ecourts_case(case_id: int, db: Session = Depends(get_db), user: User = Depends(require("cases.read"))):
+    if user.role != "Admin":
+        raise HTTPException(403, "Admin access required")
+    import json
+    import re
+    from app.connectors.base import ConnectorError
+    from app.worker import get_ecourts_connector
+
+    case = get_case_or_404(db, case_id)
+    if not case.cnr.strip():
+        raise HTTPException(422, "Case has no CNR")
+    try:
+        raw = get_ecourts_connector(db).fetch_raw_case(case.cnr.strip())
+    except ConnectorError as exc:
+        raise HTTPException(502, str(exc))
+    masked = re.sub(r"eci_live_[A-Za-z0-9_-]+", "eci_live_****", json.dumps(raw))
+    return json.loads(masked)
 
 
 @router.get("/{case_id}/history", response_model=list[CaseEventOut])

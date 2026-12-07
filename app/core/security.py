@@ -35,8 +35,9 @@ def decode_token(token: str) -> dict | None:
 
 
 def _fernet() -> Fernet:
-    key = base64.urlsafe_b64encode(hashlib.sha256(settings.SECRET_KEY.encode("utf-8")).digest())
-    return Fernet(key)
+    if not settings.ENCRYPTION_KEY:
+        raise RuntimeError("ENCRYPTION_KEY must be set to a valid Fernet key")
+    return Fernet(settings.ENCRYPTION_KEY.encode("utf-8"))
 
 
 def encrypt_secret(plaintext: str) -> str:

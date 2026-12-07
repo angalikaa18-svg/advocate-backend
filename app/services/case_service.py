@@ -1,8 +1,9 @@
-from datetime import date
+from datetime import date, timedelta
 
-from sqlalchemy import and_, or_, select
-from sqlalchemy.orm import Session
+from sqlalchemy import and_, false, or_, select
+from sqlalchemy.orm import Session, joinedload
 
+from app.core.time import today_ist
 from app.models import Case, CaseEvent, Hearing, User
 
 LABELS = {"case_no": "Case number", "parties": "Parties", "court": "Court", "judge": "Judge", "ref": "Office reference", "role": "Our side",
@@ -11,11 +12,24 @@ LABELS = {"case_no": "Case number", "parties": "Parties", "court": "Court", "jud
 
 
 def upcoming_cond():
-    return and_(Case.status != "Disposed", Case.next_hearing >= date.today())
+    return and_(Case.status != "Disposed", Case.next_hearing >= today_ist())
 
 
 def review_cond():
-    return and_(Case.status != "Disposed", or_(Case.next_hearing.is_(None), Case.next_hearing < date.today()))
+    return and_(Case.status != "Disposed", or_(Case.next_hearing.is_(None), Case.next_hearing < today_ist()))
+
+
+def due_reminders(db: Session, user: User | None = None) -> list[Hearing]:
+    today = today_ist()
+    stmt = select(Hearing).options(joinedload(Hearing.case)).where(
+        Hearing.status == "Scheduled",
+        Hearing.hearing_date >= today,
+        Hearing.hearing_date <= today + timedelta(days=30),
+    ).order_by(Hearing.hearing_date)
+    if user and user.role == "Client":
+        stmt = stmt.where(Hearing.case.has(Case.client_id == user.client_id)) if user.client_id else stmt.where(false())
+    rows = db.scalars(stmt).all()
+    return [h for h in rows if h.hearing_date - timedelta(days=h.reminder_days) <= today]
 
 
 def log_event(db: Session, case_id: int, user: User | None, action: str, detail: str = "") -> None:
@@ -25,7 +39,7 @@ def log_event(db: Session, case_id: int, user: User | None, action: str, detail:
 def sync_next_hearing(db: Session, case: Case) -> None:
     """next_hearing = nearest scheduled date from today, else the latest overdue scheduled date, else empty."""
     dates = list(db.scalars(select(Hearing.hearing_date).where(Hearing.case_id == case.id, Hearing.status == "Scheduled")))
-    upcoming = [d for d in dates if d >= date.today()]
+    upcoming = [d for d in dates if d >= today_ist()]
     case.next_hearing = min(upcoming) if upcoming else (max(dates) if dates else None)
 
 

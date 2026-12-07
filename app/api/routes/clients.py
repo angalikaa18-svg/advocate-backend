@@ -14,6 +14,7 @@ from app.models import Client, ClientInvite, User
 from app.schemas.auth import InviteCreateIn, InviteOut
 from app.schemas.common import Page
 from app.schemas.modules import ClientIn, ClientOut, ClientUpdate
+from app.services.notify import send_email
 
 router = APIRouter(prefix="/clients", tags=["Clients"])
 
@@ -67,7 +68,7 @@ def delete_client(client_id: int, db: Session = Depends(get_db), _=Depends(requi
     db.delete(get_or_404(db, client_id)); db.commit()
 
 
-@router.post("/{client_id}/invite", response_model=InviteOut, status_code=201)
+@router.post("/{client_id}/invite", status_code=201)
 def invite_client(client_id: int, data: InviteCreateIn | None = None, db: Session = Depends(get_db),
                   staff: User = Depends(require_staff), _=Depends(require("clients.write"))):
     client = get_or_404(db, client_id)
@@ -93,10 +94,6 @@ def invite_client(client_id: int, data: InviteCreateIn | None = None, db: Sessio
     )
     db.add(invite)
     db.commit()
-    base = settings.FRONTEND_URL.rstrip("/")
-    return {
-        "token": raw_token,
-        "invite_url": f"{base}/portal/invite/{raw_token}",
-        "email": email,
-        "expires_at": expires_at,
-    }
+    invite_url = f"{settings.FRONTEND_URL.rstrip('/')}/portal/invite/{raw_token}"
+    send_email(db, email, "Your Lex & Marx Client Portal invite", f"Open this link to set your password and sign in:\n{invite_url}")
+    return {"message": "Portal invite created. If email is configured, the invite link has been sent.", "email": email}

@@ -31,7 +31,7 @@ def list_sources(db: Session = Depends(get_db), _=Depends(require("monitoring.re
 
 @router.post("", response_model=MonitoringOut, status_code=201)
 def create_source(data: MonitoringIn, db: Session = Depends(get_db), _=Depends(require("monitoring.write"))):
-    s = MonitoringSource(**data.model_dump(), status="ok")
+    s = MonitoringSource(**data.model_dump(), status="not_started")
     db.add(s); db.commit(); db.refresh(s)
     return s
 
@@ -52,14 +52,9 @@ def put_settings(data: MonitoringSettings, db: Session = Depends(get_db), _=Depe
 
 @router.post("/run", response_model=list[MonitoringOut])
 def run_all(db: Session = Depends(get_db), _=Depends(require("monitoring.write"))):
-    """Runs a check cycle. Court websites are not scraped in this version: each run is recorded
-    as a successful manual-cycle entry, and sources that need a CAPTCHA stay flagged until solved."""
     sources = db.scalars(select(MonitoringSource).order_by(MonitoringSource.id)).all()
     for s in sources:
-        if s.status == "captcha":
-            db.add(MonitoringLog(source_id=s.id, status="captcha", message="Skipped: CAPTCHA must be solved"))
-        else:
-            mark(db, s, "ok", "Check cycle completed")
+        db.add(MonitoringLog(source_id=s.id, status=s.status, message="Live court check not set up yet"))
     db.commit()
     return sources
 
@@ -67,7 +62,7 @@ def run_all(db: Session = Depends(get_db), _=Depends(require("monitoring.write")
 @router.post("/{source_id}/retry", response_model=MonitoringOut)
 def retry(source_id: int, db: Session = Depends(get_db), _=Depends(require("monitoring.write"))):
     s = get_or_404(db, source_id)
-    mark(db, s, "ok", "Retried manually")
+    db.add(MonitoringLog(source_id=s.id, status=s.status, message="Live court check not set up yet"))
     db.commit(); db.refresh(s)
     return s
 

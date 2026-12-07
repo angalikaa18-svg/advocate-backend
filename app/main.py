@@ -7,9 +7,17 @@ from sqlalchemy.exc import IntegrityError
 
 from app.api.router import api_router
 from app.core.config import settings
+from app.core.permissions import refresh_role_perms
+from app.db.session import SessionLocal
 
 logger = logging.getLogger("lexmarx")
 app = FastAPI(title="Lex & Marx Case Desk API", version="1.0.0")
+
+
+@app.on_event("startup")
+def load_permissions_on_startup():
+    with SessionLocal() as db:
+        refresh_role_perms(db, force=True)
 
 app.add_middleware(CORSMiddleware, allow_origins=settings.cors_list, allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
 app.include_router(api_router)

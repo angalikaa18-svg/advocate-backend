@@ -18,7 +18,19 @@ from app.services import case_service as svc
 router = APIRouter(prefix="/documents", tags=["Documents"])
 ALLOWED = {".pdf", ".doc", ".docx", ".xls", ".xlsx", ".jpg", ".jpeg", ".png", ".txt", ".csv"}
 DOC_TYPES = {"Petition", "Affidavit", "Order", "Vakalatnama", "Annexure", "Correspondence", "ID proof", "Other"}
-INLINE_TYPES = {".pdf", ".jpg", ".jpeg", ".png", ".txt"}
+INLINE_TYPES = {".pdf", ".jpg", ".jpeg", ".png"}
+EXT_CONTENT_TYPES = {
+    ".pdf": "application/pdf",
+    ".doc": "application/msword",
+    ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ".xls": "application/vnd.ms-excel",
+    ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".png": "image/png",
+    ".txt": "text/plain; charset=utf-8",
+    ".csv": "text/csv; charset=utf-8",
+}
 
 
 def upload_dir() -> Path:
@@ -92,7 +104,7 @@ async def upload_document(file: UploadFile = File(...), case_id: int | None = Fo
         dest.unlink(missing_ok=True)
         raise HTTPException(422, "The uploaded file is empty")
     doc = Document(case_id=case_id, client_id=client_id, uploaded_by_id=user.id, doc_type=doc_type, filename=original,
-                   stored_name=stored, content_type=file.content_type or "application/octet-stream", size=size)
+                   stored_name=stored, content_type=EXT_CONTENT_TYPES.get(ext, "application/octet-stream"), size=size)
     db.add(doc); db.flush()
     if case_id:
         svc.log_event(db, case_id, user, "Document added", f"{doc_type}: {original}")
@@ -106,9 +118,16 @@ def download_document(doc_id: int, inline: bool = False, db: Session = Depends(g
     path = (upload_dir() / doc.stored_name).resolve()
     if upload_dir() not in path.parents or not path.is_file():
         raise HTTPException(404, "File is missing from storage")
-    can_inline = inline and Path(doc.filename).suffix.lower() in INLINE_TYPES
-    return FileResponse(path, media_type=doc.content_type, filename=doc.filename,
-                        content_disposition_type="inline" if can_inline else "attachment")
+    ext = Path(doc.filename).suffix.lower()
+    can_inline = inline and ext in INLINE_TYPES
+    media_type = EXT_CONTENT_TYPES.get(ext, "application/octet-stream")
+    return FileResponse(
+        path,
+        media_type=media_type,
+        filename=doc.filename,
+        content_disposition_type="inline" if can_inline else "attachment",
+        headers={"X-Content-Type-Options": "nosniff", "Content-Security-Policy": "sandbox"},
+    )
 
 
 @router.delete("/{doc_id}", status_code=204)
